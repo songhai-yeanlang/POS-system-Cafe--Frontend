@@ -7,6 +7,7 @@ import { useToast } from '@/composables/useToast'
 import { useFormatDate } from '@/composables/useFormatDate'
 import { useCurrency } from '@/composables/useCurrency'
 import { useDebounce } from '@/composables/useDebounce'
+import AuditLogsExportModal from '@/components/audit-logs/AuditLogsExportModal.vue'
 
 const authStore = useAuthStore()
 const isOwner = computed(() => authStore.isOwner)
@@ -43,14 +44,12 @@ const showDetailModal = ref(false)
 const selectedLog = ref(null)
 const isLoadingSingleLog = ref(false)
 
-// Delete / Clear Modal State (OWNER only)
-const showDeleteModal = ref(false)
-const deleteMode = ref('single') // 'single' | 'all'
-const deletingLog = ref(null)
-const isDeleting = ref(false)
+// Export PDF Modal State (OWNER only)
+const showExportModal = ref(false)
 
 // ================= OPTIONS =================
 const moduleKeys = [
+  'audit_logs',
   'orders',
   'payments',
   'refunds',
@@ -146,7 +145,9 @@ const actionGroups = [
       'UPDATE_SETTINGS',
       'UPLOAD_LOGO',
       'DELETE_LOGO',
+      'EXPORT_AUDIT_LOGS_PDF',
       'CLEAR_SYSTEM_DATA',
+      'CLEAR_SYSTEM_DATA_FAILED',
     ],
   },
 ]
@@ -274,6 +275,15 @@ const DETAIL_KEY_LABELS_KM = {
   starts_at: 'ថ្ងៃចាប់ផ្តើម',
   expires_at: 'ថ្ងៃផុតកំណត់',
   updated_fields: 'ចំណុចដែលបានកែប្រែ',
+  period: 'រយៈពេល',
+  start_date: 'ថ្ងៃចាប់ផ្ដើម',
+  end_date: 'ថ្ងៃបញ្ចប់',
+  filters: 'លក្ខខណ្ឌតម្រង',
+  exported_count: 'ចំនួនដែលបាននាំចេញ',
+  total_count: 'ចំនួនសរុប',
+  truncated: 'បានកាត់ត្រឹមដែនកំណត់',
+  targets: 'គោលដៅទិន្នន័យ',
+  cleared_tables: 'តារាងដែលបានសម្អាត',
 }
 
 const formatKeyLabel = (key) => {
@@ -403,6 +413,24 @@ const activeFilterCount = computed(() => {
   return count
 })
 
+const exportFilterBadges = computed(() => {
+  const badges = []
+  if (filters.table_name) {
+    badges.push({ key: 'table_name', label: getModuleLabel(filters.table_name) })
+  }
+  if (filters.action) {
+    badges.push({ key: 'action', label: getActionLabel(filters.action) })
+  }
+  if (filters.user_id) {
+    const userObj = usersList.value.find((u) => String(u.id) === String(filters.user_id))
+    badges.push({ key: 'user_id', label: userObj?.name || `#${filters.user_id}` })
+  }
+  if (searchQuery.value.trim()) {
+    badges.push({ key: 'search', label: `"${searchQuery.value.trim()}"` })
+  }
+  return badges
+})
+
 const filteredLogs = computed(() => logs.value)
 
 const visiblePages = computed(() => {
@@ -507,59 +535,17 @@ const closeDetailModal = () => {
   selectedLog.value = null
 }
 
-const openDeleteSingleModal = (log) => {
+const openExportModal = () => {
   if (!isOwner.value) return
-  deletingLog.value = log
-  deleteMode.value = 'single'
-  showDeleteModal.value = true
+  showExportModal.value = true
 }
 
-const openClearAllModal = () => {
-  if (!isOwner.value) return
-  deletingLog.value = null
-  deleteMode.value = 'all'
-  showDeleteModal.value = true
+const closeExportModal = () => {
+  showExportModal.value = false
 }
 
-const closeDeleteModal = () => {
-  if (isDeleting.value) return
-  showDeleteModal.value = false
-  deletingLog.value = null
-}
-
-const handleConfirmDelete = async () => {
-  if (!isOwner.value || isDeleting.value) return
-  isDeleting.value = true
-  try {
-    if (deleteMode.value === 'all') {
-      await api.delete('/audit-logs')
-      toast.success('All audit logs cleared successfully')
-      showDetailModal.value = false
-      selectedLog.value = null
-      showDeleteModal.value = false
-      await fetchAuditLogs(1)
-    } else if (deletingLog.value?.id) {
-      const deletedId = deletingLog.value.id
-      await api.delete(`/audit-logs/${deletedId}`)
-      toast.success(`Audit log #${deletedId} deleted`)
-      if (selectedLog.value?.id === deletedId) {
-        showDetailModal.value = false
-        selectedLog.value = null
-      }
-      showDeleteModal.value = false
-      deletingLog.value = null
-
-      const nextPage =
-        logs.value.length === 1 && pagination.page > 1
-          ? pagination.page - 1
-          : pagination.page
-      await fetchAuditLogs(nextPage)
-    }
-  } catch (err) {
-    toast.error(err.response?.data?.message || 'Failed to delete audit log')
-  } finally {
-    isDeleting.value = false
-  }
+const handleExportCompleted = async () => {
+  await fetchAuditLogs(1)
 }
 
 onMounted(async () => {
@@ -578,6 +564,7 @@ onMounted(async () => {
             <input
               v-model="searchQuery"
               type="text"
+              maxlength="150"
               class="filter-input search-input"
               :placeholder="$t('auditLogs.filterPlaceholder')"
             />
@@ -652,7 +639,7 @@ onMounted(async () => {
         <div class="filter-bar__actions">
           <button
             type="button"
-            class="toolbar-btn d-md-none"
+            class="toolbar-btn toolbar-btn--mobile-filter d-md-none"
             :class="{ 'is-filter-open': showMobileFilters || activeFilterCount > 0 }"
             @click="showMobileFilters = !showMobileFilters"
           >
@@ -684,14 +671,14 @@ onMounted(async () => {
           </button>
 
           <button
-            v-if="isOwner && logs.length > 0"
+            v-if="isOwner"
             type="button"
-            class="toolbar-btn toolbar-btn--danger"
+            class="toolbar-btn toolbar-btn--export"
             :disabled="isLoading"
-            @click="openClearAllModal"
+            @click="openExportModal"
           >
-            <i class="bi bi-trash3"></i>
-            <span>{{ $t('auditLogs.clearAll') }}</span>
+            <i class="bi bi-file-earmark-pdf"></i>
+            <span>{{ $t('auditLogs.exportPdf') }}</span>
           </button>
         </div>
       </div>
@@ -787,15 +774,6 @@ onMounted(async () => {
                     @click="openDetailModal(log)"
                   >
                     <i class="bi bi-eye"></i>
-                  </button>
-                  <button
-                    v-if="isOwner"
-                    type="button"
-                    class="btn-action-icon is-danger"
-                    :title="$t('common.delete')"
-                    @click="openDeleteSingleModal(log)"
-                  >
-                    <i class="bi bi-trash3"></i>
                   </button>
                 </div>
               </td>
@@ -924,21 +902,8 @@ onMounted(async () => {
             </div>
           </div>
 
-          <div class="modal-actions" :class="{ 'd-none d-md-flex': !isOwner }">
-            <button
-              v-if="isOwner"
-              type="button"
-              class="btn-modal-danger flex-grow-1 flex-md-grow-0 justify-content-center"
-              @click="openDeleteSingleModal(selectedLog)"
-            >
-              <i class="bi bi-trash3"></i>
-              <span>{{ $t('common.delete') }}</span>
-            </button>
-            <button
-              type="button"
-              class="btn-modal-close d-none d-md-inline-flex"
-              @click="closeDetailModal"
-            >
+          <div class="modal-actions">
+            <button type="button" class="btn-modal-close" @click="closeDetailModal">
               {{ $t('auditLogs.closeInspector') }}
             </button>
           </div>
@@ -946,63 +911,16 @@ onMounted(async () => {
       </div>
     </Teleport>
 
-    <!-- Delete / Clear Confirmation Modal (OWNER only) -->
-    <Teleport to="body">
-      <div
-        v-if="showDeleteModal"
-        class="modal-backdrop-custom"
-        @click.self="closeDeleteModal"
-      >
-        <div class="modal-sheet modal-sheet--sm">
-          <div class="modal-head">
-            <h6 class="modal-heading text-danger">
-              {{
-                deleteMode === 'all'
-                  ? $t('auditLogs.clearAllTitle')
-                  : $t('auditLogs.deleteLogTitle', { id: deletingLog?.id })
-              }}
-            </h6>
-            <button type="button" class="btn-close-quiet" @click="closeDeleteModal">
-              <i class="bi bi-x-lg"></i>
-            </button>
-          </div>
-
-          <div class="modal-body-scroll">
-            <p class="mb-0 small text-muted">
-              {{
-                deleteMode === 'all'
-                  ? $t('auditLogs.clearAllDesc')
-                  : $t('auditLogs.deleteLogDesc')
-              }}
-            </p>
-          </div>
-
-          <div class="modal-actions modal-actions--end">
-            <button
-              type="button"
-              class="btn-modal-close"
-              :disabled="isDeleting"
-              @click="closeDeleteModal"
-            >
-              {{ $t('common.cancel') }}
-            </button>
-            <button
-              type="button"
-              class="btn-modal-confirm-danger"
-              :disabled="isDeleting"
-              @click="handleConfirmDelete"
-            >
-              <span v-if="isDeleting" class="spinner-border spinner-border-sm me-1"></span>
-              {{
-                deleteMode === 'all'
-                  ? $t('auditLogs.confirmClearAll')
-                  : $t('auditLogs.confirmDelete')
-              }}
-            </button>
-          </div>
-        </div>
-      </div>
-    </Teleport>
+    <!-- Export PDF Modal (OWNER only) -->
+    <AuditLogsExportModal
+      v-if="isOwner"
+      :show="showExportModal"
+      :active-filters="filters"
+      :search-query="searchQuery"
+      :filter-badges="exportFilterBadges"
+      @close="closeExportModal"
+      @exported="handleExportCompleted"
+    />
   </div>
 </template>
 
@@ -1047,10 +965,16 @@ onMounted(async () => {
   color: #8a9b90;
 }
 
-.toolbar-btn--danger:hover:not(:disabled) {
-  background: #fef2f2;
-  border-color: #fecaca;
-  color: #dc2626;
+.toolbar-btn--export {
+  background: var(--botanical-primary);
+  border-color: var(--botanical-primary);
+  color: #ffffff;
+}
+
+.toolbar-btn--export:hover:not(:disabled) {
+  background: var(--botanical-deep);
+  border-color: var(--botanical-deep);
+  color: #ffffff;
 }
 
 .audit-row {
@@ -1343,21 +1267,13 @@ onMounted(async () => {
   color: var(--sage-muted);
 }
 
-.modal-sheet--sm {
-  max-width: 410px;
-}
-
 .modal-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 0.5rem;
   padding: 0.85rem 1.4rem 1.15rem;
   border-top: 1px solid #edf2ef;
-}
-
-.modal-actions--end {
-  justify-content: flex-end;
 }
 
 .btn-modal-close {
@@ -1370,58 +1286,10 @@ onMounted(async () => {
   font-size: 0.82rem;
   font-weight: 600;
   cursor: pointer;
-  margin-left: auto;
-}
-
-.modal-actions--end .btn-modal-close {
-  margin-left: 0;
 }
 
 .btn-modal-close:hover:not(:disabled) {
   background: #f5f8f6;
-}
-
-.btn-modal-danger {
-  height: 36px;
-  padding: 0 0.9rem;
-  border-radius: 8px;
-  border: 1px solid #dce6e0;
-  background: #ffffff;
-  color: #54665b;
-  font-size: 0.8rem;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.38rem;
-  cursor: pointer;
-  transition: all 0.14s ease;
-}
-
-.btn-modal-danger:hover {
-  background: #fef2f2;
-  border-color: #fecaca;
-  color: #dc2626;
-}
-
-.btn-modal-confirm-danger {
-  height: 36px;
-  padding: 0 1.05rem;
-  border-radius: 8px;
-  border: 1px solid #dc2626;
-  background: #dc2626;
-  color: #ffffff;
-  font-size: 0.82rem;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.14s ease;
-}
-
-.btn-modal-confirm-danger:hover:not(:disabled) {
-  background: #b91c1c;
-  border-color: #b91c1c;
 }
 
 @media (max-width: 767.98px) {
@@ -1440,7 +1308,12 @@ onMounted(async () => {
   }
 
   .filter-bar__actions {
-    justify-content: space-between;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .toolbar-btn--mobile-filter {
+    margin-right: auto;
   }
 
   .toolbar-btn.is-filter-open {
