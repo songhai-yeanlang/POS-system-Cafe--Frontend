@@ -6,6 +6,7 @@ import { t, tToast } from '@/i18n'
 import { useAuthStore } from '@/stores/authStore'
 import { useAppStore } from '@/stores/appStore'
 import { useToast } from '@/composables/useToast'
+import { completeRevokedSessionLogout } from '@/utils/sessionRevocation'
 import BaseInput from '@/components/base/BaseInput.vue'
 
 const route = useRoute()
@@ -278,6 +279,7 @@ const clearPasswordErrors = () => {
 }
 
 const handleChangePassword = async () => {
+  if (isChangingPassword.value) return
   clearPasswordErrors()
   let valid = true
 
@@ -309,7 +311,7 @@ const handleChangePassword = async () => {
 
   isChangingPassword.value = true
   try {
-    const res = await api.patch('/auth/change-password', {
+    await api.patch('/auth/change-password', {
       currentPassword: passwordForm.currentPassword,
       newPassword: passwordForm.newPassword,
       confirmPassword: passwordForm.confirmPassword,
@@ -318,9 +320,19 @@ const handleChangePassword = async () => {
     passwordForm.currentPassword = ''
     passwordForm.newPassword = ''
     passwordForm.confirmPassword = ''
-    toast.success(res.data?.message || 'Password changed successfully')
+    await completeRevokedSessionLogout({
+      authStore,
+      appStore,
+      router,
+      toast,
+      message: t('auth.passwordChangedRelogin'),
+    })
   } catch (err) {
-    toast.error(err.response?.data?.message || 'Failed to change password')
+    toast.error(
+      err.response?.data?.errors?.[0]?.message ||
+        err.response?.data?.message ||
+        'Failed to change password',
+    )
   } finally {
     isChangingPassword.value = false
   }
@@ -774,9 +786,10 @@ onMounted(async () => {
       </div>
 
       <!-- RIGHT CARD: Password & Security -->
-      <form class="ledger-panel account-card" @submit.prevent="handleChangePassword">
+      <form class="ledger-panel account-card" novalidate @submit.prevent="handleChangePassword">
         <div class="panel-section account-form-body">
           <h6 class="panel-heading">{{ $t('settings.passwordSecurity') }}</h6>
+          <p class="panel-sub-hint">{{ $t('profile.passwordReloginHint') }}</p>
 
           <div class="stack-fields">
             <BaseInput
@@ -986,6 +999,13 @@ onMounted(async () => {
 .panel-heading.is-danger {
   color: #b91c1c;
   margin-bottom: 0.4rem;
+}
+
+.panel-sub-hint {
+  margin: -0.55rem 0 0.9rem;
+  font-size: 0.76rem;
+  color: var(--sage-muted);
+  line-height: 1.45;
 }
 
 /* Compact Inputs Inside Panel */

@@ -1,14 +1,22 @@
 <script setup>
 import { onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import api from '@/api/api'
 import { t } from '@/i18n'
 import { useAuthStore } from '@/stores/authStore'
+import { useAppStore } from '@/stores/appStore'
 import { useToast } from '@/composables/useToast'
 import { useDebounce } from '@/composables/useDebounce'
 import { useFormatDate } from '@/composables/useFormatDate'
+import {
+  completeRevokedSessionLogout,
+  doesSelfUserUpdateRevokeSession,
+} from '@/utils/sessionRevocation'
 import BaseInput from '@/components/base/BaseInput.vue'
 
+const router = useRouter()
 const authStore = useAuthStore()
+const appStore = useAppStore()
 const toast = useToast()
 const { formatDateTime } = useFormatDate()
 
@@ -129,6 +137,7 @@ const openEditUser = (u) => {
 }
 
 const closeUserModal = () => {
+  if (isSaving.value) return
   showUserModal.value = false
 }
 
@@ -171,6 +180,7 @@ const validateForm = () => {
 }
 
 const handleSaveUser = async () => {
+  if (isSaving.value) return
   if (!validateForm()) return
 
   isSaving.value = true
@@ -187,11 +197,35 @@ const handleSaveUser = async () => {
     }
 
     if (editingUserId.value) {
+      const editingSelf = isSelf(editingUserId.value)
+      const previousRole = authStore.user?.role
       const res = await api.put(`/users/${editingUserId.value}`, payload)
+
+      if (
+        doesSelfUserUpdateRevokeSession({
+          isSelf: editingSelf,
+          payload,
+          previousRole,
+        })
+      ) {
+        form.password = ''
+        showUserModal.value = false
+        await completeRevokedSessionLogout({
+          authStore,
+          appStore,
+          router,
+          toast,
+          message: payload.password
+            ? t('auth.passwordChangedRelogin')
+            : 'Session has been revoked. Please log in again.',
+        })
+        return
+      }
+
       toast.success(res.data?.message || 'User updated successfully')
 
       // If current user edited their own name/email, sync authStore
-      if (isSelf(editingUserId.value) && res.data?.data) {
+      if (editingSelf && res.data?.data) {
         authStore.setUser({
           ...authStore.user,
           name: res.data.data.name,
@@ -203,10 +237,14 @@ const handleSaveUser = async () => {
       toast.success(res.data?.message || 'User created successfully')
     }
 
-    closeUserModal()
+    showUserModal.value = false
     await fetchUsers(pagination.value.page)
   } catch (err) {
-    toast.error(err.response?.data?.message || 'Failed to save user')
+    toast.error(
+      err.response?.data?.errors?.[0]?.message ||
+        err.response?.data?.message ||
+        'Failed to save user',
+    )
   } finally {
     isSaving.value = false
   }
@@ -474,7 +512,12 @@ const handleConfirmDelete = async () => {
             <h6 class="modal-heading">
               {{ editingUserId ? $t('users.editAccount') : $t('users.newStaffAccount') }}
             </h6>
-            <button type="button" class="btn-close-quiet" @click="closeUserModal">
+            <button
+              type="button"
+              class="btn-close-quiet"
+              :disabled="isSaving"
+              @click="closeUserModal"
+            >
               <i class="bi bi-x-lg"></i>
             </button>
           </div>
@@ -513,6 +556,9 @@ const handleConfirmDelete = async () => {
                 :error="errors.password"
                 :required="!editingUserId"
               />
+              <p v-if="editingUserId && isSelf(editingUserId)" class="self-password-hint">
+                {{ $t('users.selfPasswordReloginHint') }}
+              </p>
 
               <div class="role-field">
                 <label class="field-label-clean">{{ $t('users.colRole') }}</label>
@@ -558,7 +604,12 @@ const handleConfirmDelete = async () => {
             </div>
 
             <div class="modal-actions">
-              <button type="button" class="btn-modal-cancel" @click="closeUserModal">
+              <button
+                type="button"
+                class="btn-modal-cancel"
+                :disabled="isSaving"
+                @click="closeUserModal"
+              >
                 {{ $t('common.cancel') }}
               </button>
               <button type="submit" class="btn-modal-submit" :disabled="isSaving">
@@ -880,6 +931,13 @@ const handleConfirmDelete = async () => {
 .status-inline-row.is-disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.self-password-hint {
+  margin: -0.35rem 0 0;
+  font-size: 0.74rem;
+  color: var(--sage-muted);
+  line-height: 1.4;
 }
 
 .status-inline-label {

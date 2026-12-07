@@ -7,6 +7,7 @@ import { useAuthStore } from '@/stores/authStore'
 import { useAppStore } from '@/stores/appStore'
 import { useToast } from '@/composables/useToast'
 import { useFormatDate } from '@/composables/useFormatDate'
+import { completeRevokedSessionLogout } from '@/utils/sessionRevocation'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -185,6 +186,7 @@ const handleUpdateProfile = async () => {
 }
 
 const handleChangePassword = async () => {
+  if (isChangingPassword.value) return
   clearPasswordErrors()
   let valid = true
 
@@ -216,16 +218,26 @@ const handleChangePassword = async () => {
 
   isChangingPassword.value = true
   try {
-    const res = await api.patch('/auth/change-password', {
+    await api.patch('/auth/change-password', {
       currentPassword: passwordForm.currentPassword,
       newPassword: passwordForm.newPassword,
       confirmPassword: passwordForm.confirmPassword,
     })
 
     handleClearPasswordForm()
-    toast.success(res.data?.message || 'Password changed successfully')
+    await completeRevokedSessionLogout({
+      authStore,
+      appStore,
+      router,
+      toast,
+      message: t('auth.passwordChangedRelogin'),
+    })
   } catch (err) {
-    toast.error(err.response?.data?.message || 'Failed to change password')
+    toast.error(
+      err.response?.data?.errors?.[0]?.message ||
+        err.response?.data?.message ||
+        'Failed to change password',
+    )
   } finally {
     isChangingPassword.value = false
   }
@@ -430,6 +442,7 @@ const handleLogoutAllDevices = async () => {
                     : $t('profile.staffPasswordDesc')
                 }}
               </p>
+              <p class="field-hint mt-1 mb-0">{{ $t('profile.passwordReloginHint') }}</p>
             </div>
           </div>
 
