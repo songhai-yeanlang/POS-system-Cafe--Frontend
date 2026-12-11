@@ -673,7 +673,7 @@ onMounted(async () => {
           <button
             v-if="isOwner"
             type="button"
-            class="toolbar-btn toolbar-btn--export"
+            class="toolbar-btn"
             :disabled="isLoading"
             @click="openExportModal"
           >
@@ -963,18 +963,6 @@ onMounted(async () => {
 .date-sep {
   font-size: 0.75rem;
   color: #8a9b90;
-}
-
-.toolbar-btn--export {
-  background: var(--botanical-primary);
-  border-color: var(--botanical-primary);
-  color: #ffffff;
-}
-
-.toolbar-btn--export:hover:not(:disabled) {
-  background: var(--botanical-deep);
-  border-color: var(--botanical-deep);
-  color: #ffffff;
 }
 
 .audit-row {

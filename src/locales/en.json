@@ -155,6 +155,7 @@
     "newPasswordLabel": "New password",
     "confirmPasswordLabel": "Confirm password",
     "updatePasswordBtn": "Update Password",
+    "passwordChangedRelogin": "Password changed successfully. Please sign in again.",
     "notFoundTitle": "Page not found",
     "notFoundDesc": "The page you are looking for does not exist or has been moved.",
     "backToWorkspace": "Back to Workspace"
@@ -728,6 +729,7 @@
     "workEmailPlaceholder": "e.g. sokha@coffee.com",
     "min6Characters": "Minimum 6 characters",
     "newPasswordKeepCurrent": "New password (leave blank to keep current)",
+    "selfPasswordReloginHint": "Setting a new password on your own account signs out all active sessions and requires signing in again.",
     "staffCashier": "Staff (Cashier)",
     "staffRoleDesc": "POS sales, open/close shifts, and orders",
     "ownerAdmin": "Owner (Admin)",
@@ -969,6 +971,7 @@
     "passwordHeading": "Change password",
     "staffPasswordDesc": "Update the password used to sign in to your cashier account.",
     "ownerPasswordDesc": "Update the password used to sign in to your owner account.",
+    "passwordReloginHint": "For security, changing your password signs out all active devices and requires signing in again.",
     "sessionsHeading": "Device sessions",
     "sessionsDesc": "End active sessions on all shared devices and browsers.",
     "emailLockedHint": "Managed by shop owner",
